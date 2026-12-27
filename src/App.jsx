@@ -8,6 +8,7 @@ import {
   Thermometer,
   LogOut,
   Trash2,
+  Ruler,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -43,6 +44,14 @@ function toKg(value, unit) {
   return +num.toFixed(3);
 }
 
+function toCm(value, unit) {
+  const num = parseFloat(value);
+  if (isNaN(num)) return null;
+  if (unit === 'in') return +(num * 2.54).toFixed(1);
+  return +num.toFixed(1);
+}
+
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -57,6 +66,8 @@ export default function App() {
   const [medGiven, setMedGiven] = useState(false);
   const [dose, setDose] = useState('');
   const [temp, setTemp] = useState('');
+  const [tummy, setTummy] = useState('');
+  const [tummyUnit, setTummyUnit] = useState('cm');
   const [appetite, setAppetite] = useState(4);
   const [energy, setEnergy] = useState(4);
   const [notes, setNotes] = useState('');
@@ -142,7 +153,11 @@ export default function App() {
       loggedBy: user?.displayName?.split(' ')[0] || user?.email || 'Unknown',
       createdByEmail: user?.email || '',
       createdAt: serverTimestamp(),
+      tummy: tummy ? parseFloat(tummy) : null,
+      tummyUnit,
+      tummyCm: tummy ? toCm(tummy, tummyUnit) : null,
     };
+    if (!weight && !tummy && !medGiven && !notes.trim()) return;
 
     try {
       await addDoc(collection(db, 'logs'), newLog);
@@ -152,6 +167,7 @@ export default function App() {
       setDose('');
       setTemp('');
       setNotes('');
+      setTummy('');
     } catch (err) {
       console.error('Error saving log:', err);
       setError('Failed to save entry. Check your connection or Firestore rules.');
@@ -185,6 +201,25 @@ export default function App() {
     const found = logs.find((l) => l.weight !== null);
     return found ? `${found.weight} ${found.unit}` : '—';
   }, [logs]);
+
+  const tummyChartData = useMemo(() => {
+  return [...logs]
+    .filter((l) => l.tummyCm != null)
+    .sort((a, b) => new Date(a.date) - new Date(b.date))
+    .map((l) => ({
+      date: new Date(l.date).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      }),
+      tummyCm: l.tummyCm,
+    }));
+  }, [logs]);
+
+  const latestTummy = useMemo(() => {
+    const found = logs.find((l) => l.tummy != null);
+    return found ? `${found.tummy} ${found.tummyUnit || 'cm'}` : '—';
+  }, [logs]);
+
 
   if (authLoading) {
     return (
@@ -256,6 +291,10 @@ export default function App() {
           <div className="stat-value">{latestWeight}</div>
         </div>
         <div className="stat-card">
+          <div className="stat-label">Latest Tummy</div>
+          <div className="stat-value seagrass">{latestTummy}</div>
+        </div>
+        <div className="stat-card">
           <div className="stat-label">Total Logs</div>
           <div className="stat-value seagrass">{logs.length}</div>
         </div>
@@ -315,7 +354,26 @@ export default function App() {
                 onChange={(e) => setTemp(e.target.value)}
               />
             </div>
-
+            <div className="form-group full">
+              <label htmlFor="tummy">Tummy Diameter</label>
+              <div className="weight-row">
+                <input
+                  id="tummy"
+                  type="number"
+                  step="0.1"
+                  placeholder="e.g., 22.5"
+                  value={tummy}
+                  onChange={(e) => setTummy(e.target.value)}
+                />
+                <select
+                  value={tummyUnit}
+                  onChange={(e) => setTummyUnit(e.target.value)}
+                >
+                  <option value="cm">cm</option>
+                  <option value="in">in</option>
+                </select>
+              </div>
+            </div>
             <div className="form-group full">
               <label className="checkbox-row">
                 <input
@@ -435,6 +493,49 @@ export default function App() {
           </div>
         )}
       </section>
+      <section className="card">
+        <h2 className="card-title">
+          <Ruler size={20} color="#619B8A" />
+          Tummy Trend (cm)
+        </h2>
+        {tummyChartData.length === 0 ? (
+          <p className="empty-state">Log a tummy measurement to see Jack's chart!</p>
+        ) : (
+          <div className="chart-wrapper">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={tummyChartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#eadcc0" />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fill: '#233D4D', fontSize: 12, fontWeight: 700 }}
+                />
+                <YAxis
+                  domain={['auto', 'auto']}
+                  tick={{ fill: '#233D4D', fontSize: 12, fontWeight: 700 }}
+                  width={42}
+                />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: '12px',
+                    border: '2px solid #233D4D',
+                    backgroundColor: '#fffaf0',
+                    fontWeight: 700,
+                  }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="tummyCm"
+                  name="Tummy (cm)"
+                  stroke="#619B8A"
+                  strokeWidth={3}
+                  dot={{ r: 5, fill: '#A1C181', stroke: '#233D4D', strokeWidth: 2 }}
+                  activeDot={{ r: 7, fill: '#619B8A' }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
 
       {/* History Feed */}
       <section className="card">
@@ -479,6 +580,12 @@ export default function App() {
                     <span className="badge badge-weight">
                       <Scale size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
                       {log.weight} {log.unit}
+                    </span>
+                  )}
+                  {log.tummy != null && (
+                    <span className="badge badge-tummy">
+                      <Ruler size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                      Tummy: {log.tummy} {log.tummyUnit || 'cm'}
                     </span>
                   )}
                   {log.medGiven && (

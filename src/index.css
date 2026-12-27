@@ -422,3 +422,16 @@ textarea {
   font-weight: 700;
   margin-bottom: 14px;
 }
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.badge-tummy {
+  background: #d7ebe5;
+  color: var(--charcoal-blue);
+}
+
