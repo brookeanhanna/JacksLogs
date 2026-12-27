@@ -15,6 +15,12 @@ import {
   Check,
   Users,
   Sparkles,
+  Menu,
+  X,
+  Settings,
+  Home,
+  RotateCcw,
+  Archive,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -31,6 +37,9 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
+  updatePassword,
+  verifyBeforeUpdateEmail,
+  deleteUser,
   signOut,
 } from 'firebase/auth';
 import {
@@ -45,7 +54,9 @@ import {
   getDocs,
   updateDoc,
   arrayUnion,
+  arrayRemove,
   serverTimestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, googleProvider, db } from './firebase';
 
@@ -57,10 +68,11 @@ function getLocalDateStr(date = new Date()) {
 }
 
 function generateJoinCode(name) {
-  const prefix = (name || 'CAT')
-    .replace(/[^a-zA-Z]/g, '')
-    .toUpperCase()
-    .slice(0, 4) || 'CAT';
+  const prefix =
+    (name || 'CAT')
+      .replace(/[^a-zA-Z]/g, '')
+      .toUpperCase()
+      .slice(0, 4) || 'CAT';
   const num = Math.floor(1000 + Math.random() * 9000);
   return `${prefix}-${num}`;
 }
@@ -84,6 +96,17 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
 
+  // Navigation & menu state
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [view, setView] = useState('dashboard'); // 'dashboard' | 'settings'
+
+  // Email/Password auth state
+  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+
   // Multi-cat state
   const [cats, setCats] = useState([]);
   const [catsLoading, setCatsLoading] = useState(true);
@@ -92,64 +115,37 @@ export default function App() {
   );
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Setup / onboarding form state (no hardcoded start date)
+  // Setup / onboarding form state
   const [newCatName, setNewCatName] = useState('');
   const [newCatStartDate, setNewCatStartDate] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
+
+  // Settings form state
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatStartDate, setEditCatStartDate] = useState('');
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [settingsMsg, setSettingsMsg] = useState('');
+  const [settingsBusy, setSettingsBusy] = useState(false);
+
+  // Archive / Restart Treatment state
+  const [archives, setArchives] = useState([]);
+  const [showRestartModal, setShowRestartModal] = useState(false);
+  const [restartStartDate, setRestartStartDate] = useState(getLocalDateStr());
+  const [showArchives, setShowArchives] = useState(false);
 
   // Logs state
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Email/Password auth state
-const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
-const [email, setEmail] = useState('');
-const [password, setPassword] = useState('');
-const [displayName, setDisplayName] = useState('');
-const [authBusy, setAuthBusy] = useState(false);
-
-const handleEmailAuth = async (e) => {
-  e.preventDefault();
-  setError('');
-  setAuthBusy(true);
-
-  try {
-    if (authMode === 'signup') {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      if (displayName.trim()) {
-        await updateProfile(cred.user, { displayName: displayName.trim() });
-        setUser({ ...cred.user, displayName: displayName.trim() });
-      }
-    } else {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
-    }
-    setEmail('');
-    setPassword('');
-    setDisplayName('');
-  } catch (err) {
-    console.error('Email auth error:', err);
-    if (err.code === 'auth/email-already-in-use') {
-      setError('An account with that email already exists. Try signing in instead.');
-    } else if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password') {
-      setError('Incorrect email or password.');
-    } else if (err.code === 'auth/weak-password') {
-      setError('Password should be at least 6 characters.');
-    } else {
-      setError('Authentication failed. Please check your email and password.');
-    }
-  } finally {
-    setAuthBusy(false);
-  }
-};
-
-
   // Date navigation state
   const todayStr = getLocalDateStr();
   const [selectedDate, setSelectedDate] = useState(todayStr);
 
-  // Form state
+  // Quick Log form state
   const [weight, setWeight] = useState('');
   const [medGiven, setMedGiven] = useState(false);
   const [dose, setDose] = useState('');
@@ -168,8 +164,17 @@ const handleEmailAuth = async (e) => {
   useEffect(() => {
     if (activeCat?.id) {
       localStorage.setItem('jackslogs_activeCatId', activeCat.id);
+      setEditCatName(activeCat.name || '');
+      setEditCatStartDate(activeCat.startDate || '');
     }
   }, [activeCat]);
+
+  useEffect(() => {
+    if (user) {
+      setEditDisplayName(user.displayName || '');
+      setNewEmail(user.email || '');
+    }
+  }, [user]);
 
   const shiftDate = (days) => {
     const d = new Date(`${selectedDate}T00:00:00`);
@@ -177,7 +182,6 @@ const handleEmailAuth = async (e) => {
     setSelectedDate(getLocalDateStr(d));
   };
 
-  // Raw day difference relative to the cat's chosen startDate
   const rawTreatmentDay = useMemo(() => {
     if (!activeCat?.startDate) return null;
     const start = new Date(`${activeCat.startDate}T00:00:00`);
@@ -188,7 +192,7 @@ const handleEmailAuth = async (e) => {
   const isBeforeTreatment = rawTreatmentDay !== null && rawTreatmentDay < 1;
   const daysUntilStart = isBeforeTreatment ? Math.abs(rawTreatmentDay - 1) : 0;
 
-  // Listen for Google Sign-In state
+  // Listen for auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
@@ -234,9 +238,14 @@ const handleEmailAuth = async (e) => {
     return () => unsubscribe();
   }, [user]);
 
-  // Listen for real-time logs for the active cat
+  // Listen for real-time logs for the active cat (only when membership is confirmed)
   useEffect(() => {
-    if (!user || !activeCat?.id) {
+    if (
+      !user ||
+      !activeCat?.id ||
+      !Array.isArray(activeCat.memberUids) ||
+      !activeCat.memberUids.includes(user.uid)
+    ) {
       setLogs([]);
       setLogsLoading(false);
       return;
@@ -267,7 +276,35 @@ const handleEmailAuth = async (e) => {
     );
 
     return () => unsubscribe();
-  }, [user, activeCat?.id]);
+  }, [user, activeCat?.id, activeCat?.memberUids]);
+
+  // Listen for read-only archives for the active cat
+  useEffect(() => {
+    if (
+      !user ||
+      !activeCat?.id ||
+      !Array.isArray(activeCat.memberUids) ||
+      !activeCat.memberUids.includes(user.uid)
+    ) {
+      setArchives([]);
+      return;
+    }
+
+    const q = query(
+      collection(db, 'cats', activeCat.id, 'archives'),
+      orderBy('archivedAt', 'desc')
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const fetched = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+      }));
+      setArchives(fetched);
+    });
+
+    return () => unsubscribe();
+  }, [user, activeCat?.id, activeCat?.memberUids]);
 
   const handleSignIn = async () => {
     setError('');
@@ -279,7 +316,53 @@ const handleEmailAuth = async (e) => {
     }
   };
 
+  const handleEmailAuth = async (e) => {
+    e.preventDefault();
+    setError('');
+    setAuthBusy(true);
+
+    try {
+      if (authMode === 'signup') {
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          email.trim(),
+          password
+        );
+        if (displayName.trim()) {
+          await updateProfile(cred.user, { displayName: displayName.trim() });
+          setUser({ ...cred.user, displayName: displayName.trim() });
+        }
+      } else {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      }
+      setEmail('');
+      setPassword('');
+      setDisplayName('');
+    } catch (err) {
+      console.error('Email auth error:', err);
+      if (err.code === 'auth/email-already-in-use') {
+        setError('An account with that email already exists. Try signing in instead.');
+      } else if (
+        err.code === 'auth/invalid-credential' ||
+        err.code === 'auth/wrong-password'
+      ) {
+        setError('Incorrect email or password.');
+      } else if (err.code === 'auth/weak-password') {
+        setError('Password should be at least 6 characters.');
+      } else {
+        setError('Authentication failed. Please check your email and password.');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleSignOut = async () => {
+    setMenuOpen(false);
+    setView('dashboard');
+    setShowArchives(false);
+    localStorage.removeItem('jackslogs_activeCatId');
+    setActiveCatId('');
     await signOut(auth);
   };
 
@@ -350,6 +433,172 @@ const handleEmailAuth = async (e) => {
       setTimeout(() => setCopiedCode(false), 1800);
     } catch {
       // Fallback ignored
+    }
+  };
+
+  // Settings Handlers
+  const handleUpdateCat = async (e) => {
+    e.preventDefault();
+    if (!activeCat?.id || !editCatName.trim() || !editCatStartDate) return;
+    setSettingsBusy(true);
+    setError('');
+    setSettingsMsg('');
+    try {
+      await updateDoc(doc(db, 'cats', activeCat.id), {
+        name: editCatName.trim(),
+        startDate: editCatStartDate,
+      });
+      setSettingsMsg('Cat profile updated!');
+    } catch (err) {
+      console.error('Update cat error:', err);
+      setError('Could not update cat profile.');
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
+  const handleRestartTreatment = async () => {
+    if (!activeCat?.id) return;
+    setSettingsBusy(true);
+    setError('');
+    setSettingsMsg('');
+
+    try {
+      // 1. Save current logs as a read-only archive (if there are any logs)
+      if (logs.length > 0) {
+        const cleanLogs = logs.map(({ createdAt, ...rest }) => rest);
+        await addDoc(collection(db, 'cats', activeCat.id, 'archives'), {
+          startDate: activeCat.startDate,
+          endDate: getLocalDateStr(),
+          catName: activeCat.name,
+          logCount: cleanLogs.length,
+          logs: cleanLogs,
+          archivedAt: serverTimestamp(),
+        });
+
+        // 2. Delete the active logs in a batch
+        const batch = writeBatch(db);
+        logs.forEach((l) => {
+          batch.delete(doc(db, 'cats', activeCat.id, 'logs', l.id));
+        });
+        await batch.commit();
+      }
+
+      // 3. Reset the cat's treatment Day 1 date
+      const newStart = restartStartDate || getLocalDateStr();
+      await updateDoc(doc(db, 'cats', activeCat.id), {
+        startDate: newStart,
+      });
+
+      setSelectedDate(newStart);
+      setShowRestartModal(false);
+      setSettingsMsg('Treatment restarted! Previous logs have been archived.');
+    } catch (err) {
+      console.error('Restart treatment error:', err);
+      setError(
+        'Could not restart treatment. Make sure your Firestore Rules include archives.'
+      );
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
+  const handleUpdateAccount = async (e) => {
+    e.preventDefault();
+    if (!auth.currentUser) return;
+    setSettingsBusy(true);
+    setError('');
+    setSettingsMsg('');
+    const updates = [];
+
+    try {
+      if (
+        editDisplayName.trim() &&
+        editDisplayName.trim() !== (auth.currentUser.displayName || '')
+      ) {
+        await updateProfile(auth.currentUser, {
+          displayName: editDisplayName.trim(),
+        });
+        setUser({ ...auth.currentUser, displayName: editDisplayName.trim() });
+        updates.push('name');
+      }
+
+      if (newEmail.trim() && newEmail.trim() !== auth.currentUser.email) {
+        await verifyBeforeUpdateEmail(auth.currentUser, newEmail.trim());
+        updates.push('email (verification link sent)');
+      }
+
+      if (newPassword) {
+        await updatePassword(auth.currentUser, newPassword);
+        setNewPassword('');
+        updates.push('password');
+      }
+
+      setSettingsMsg(
+        updates.length
+          ? `Updated: ${updates.join(', ')}.`
+          : 'No account changes to save.'
+      );
+    } catch (err) {
+      console.error('Update account error:', err);
+      if (err.code === 'auth/requires-recent-login') {
+        setError(
+          'For security, please sign out and sign back in before changing your email or password.'
+        );
+      } else if (err.code === 'auth/weak-password') {
+        setError('New password must be at least 6 characters.');
+      } else {
+        setError('Could not update account details.');
+      }
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (
+      !window.confirm(
+        'Are you sure you want to permanently delete your account? This cannot be undone.'
+      )
+    ) {
+      return;
+    }
+
+    setSettingsBusy(true);
+    setError('');
+    try {
+      const current = auth.currentUser;
+      if (activeCat?.id && current) {
+        await updateDoc(doc(db, 'cats', activeCat.id), {
+          memberUids: arrayRemove(current.uid),
+        });
+      }
+      if (current) {
+        await deleteUser(current);
+      }
+
+      // Reset everything immediately so they land cleanly on the Sign-In page
+      localStorage.removeItem('jackslogs_activeCatId');
+      setActiveCatId('');
+      setCats([]);
+      setLogs([]);
+      setArchives([]);
+      setShowArchives(false);
+      setMenuOpen(false);
+      setView('dashboard');
+      setAuthMode('signin');
+      setUser(null);
+    } catch (err) {
+      console.error('Delete account error:', err);
+      if (err.code === 'auth/requires-recent-login') {
+        setError(
+          'For security, please sign out and sign back in before deleting your account.'
+        );
+      } else {
+        setError('Could not delete account. Please try again.');
+      }
+    } finally {
+      setSettingsBusy(false);
     }
   };
 
@@ -456,17 +705,12 @@ const handleEmailAuth = async (e) => {
     );
   }
 
-  // Sign-In Screen
-  // Sign-In Screen
+  // Sign-In Screen (Email/Password + Google)
   if (!user) {
     return (
       <div className="app-container">
         <div className="card login-card">
-          <img
-            src="/pwa-192x192.png"
-            alt="JacksLogs"
-            className="login-icon"
-          />
+          <img src="/pwa-192x192.png" alt="JacksLogs" className="login-icon" />
           <h1>JacksLogs</h1>
           <p className="login-subtitle">
             {authMode === 'signup'
@@ -476,7 +720,10 @@ const handleEmailAuth = async (e) => {
 
           {error && <div className="error-banner">{error}</div>}
 
-          <form onSubmit={handleEmailAuth} style={{ textAlign: 'left', marginBottom: 14 }}>
+          <form
+            onSubmit={handleEmailAuth}
+            style={{ textAlign: 'left', marginBottom: 14 }}
+          >
             {authMode === 'signup' && (
               <div className="form-group">
                 <label htmlFor="auth-name">First Name</label>
@@ -578,18 +825,13 @@ const handleEmailAuth = async (e) => {
     );
   }
 
-
   // Onboarding: Create or Join a Cat Profile
   if (!activeCat) {
     return (
       <div className="app-container">
         <header className="app-header">
           <div className="brand">
-            <img
-              src="/pwa-192x192.png"
-              alt="JacksLogs"
-              className="brand-icon"
-            />
+            <img src="/pwa-192x192.png" alt="JacksLogs" className="brand-icon" />
             <div>
               <h1>JacksLogs</h1>
               <p>Hi, {user.displayName?.split(' ')[0] || 'there'}!</p>
@@ -676,14 +918,10 @@ const handleEmailAuth = async (e) => {
 
   return (
     <div className="app-container">
-      {/* Header */}
-      <header className="app-header">
+      {/* Header with Hamburger Menu */}
+      <header className="app-header" style={{ position: 'relative' }}>
         <div className="brand">
-          <img
-            src="/pwa-192x192.png"
-            alt="JacksLogs"
-            className="brand-icon"
-          />
+          <img src="/pwa-192x192.png" alt="JacksLogs" className="brand-icon" />
           <div>
             <h1>{activeCat.name}'s Logs</h1>
             <p>Hi, {user.displayName?.split(' ')[0] || 'there'}!</p>
@@ -717,12 +955,13 @@ const handleEmailAuth = async (e) => {
             </div>
 
             <button
-              onClick={handleSignOut}
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
               className="icon-btn"
-              title="Sign out"
-              aria-label="Sign out"
+              title="Menu"
+              aria-label="Toggle menu"
             >
-              <LogOut size={18} />
+              {menuOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
           </div>
 
@@ -760,12 +999,393 @@ const handleEmailAuth = async (e) => {
             </button>
           </div>
         </div>
+
+        {menuOpen && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 12,
+              right: 12,
+              marginTop: 42,
+              background: '#fffaf0',
+              color: '#233D4D',
+              border: '2px solid #233D4D',
+              borderRadius: 14,
+              padding: 6,
+              minWidth: 165,
+              boxShadow: '0 8px 20px rgba(0,0,0,0.2)',
+              zIndex: 50,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setView('dashboard');
+                setSettingsMsg('');
+                setError('');
+                setShowArchives(false);
+                setMenuOpen(false);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '9px 12px',
+                border: 'none',
+                borderRadius: 10,
+                background: view === 'dashboard' ? '#fde8d8' : 'transparent',
+                color: '#233D4D',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <Home size={16} /> Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setView('settings');
+                setSettingsMsg('');
+                setError('');
+                setMenuOpen(false);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '9px 12px',
+                border: 'none',
+                borderRadius: 10,
+                background: view === 'settings' ? '#fde8d8' : 'transparent',
+                color: '#233D4D',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <Settings size={16} /> Settings
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '9px 12px',
+                border: 'none',
+                borderRadius: 10,
+                background: 'transparent',
+                color: '#9b2c2c',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <LogOut size={16} /> Sign Out
+            </button>
+          </div>
+        )}
       </header>
 
       {error && <div className="error-banner">{error}</div>}
+      {settingsMsg && (
+        <div
+          style={{
+            background: '#e3f0ec',
+            border: '2px solid #619B8A',
+            color: '#233D4D',
+            padding: '10px 14px',
+            borderRadius: 12,
+            fontSize: '0.85rem',
+            fontWeight: 700,
+            marginBottom: 14,
+          }}
+        >
+          {settingsMsg}
+        </div>
+      )}
 
-      {/* Pre-Treatment Screen */}
-      {isBeforeTreatment ? (
+      {/* Settings Page */}
+      {view === 'settings' ? (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setView('dashboard');
+              setSettingsMsg('');
+              setError('');
+              setShowArchives(false);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: 'none',
+              border: 'none',
+              color: '#233D4D',
+              fontWeight: 800,
+              fontSize: '0.95rem',
+              cursor: 'pointer',
+              padding: '4px 0',
+              marginBottom: 12,
+            }}
+          >
+            <ChevronLeft size={18} /> Back to Dashboard
+          </button>
+
+          <section className="card">
+            <h2 className="card-title">
+              <Settings size={20} color="#FE7F2D" />
+              Cat Profile
+            </h2>
+            <form onSubmit={handleUpdateCat}>
+              <div className="form-group">
+                <label htmlFor="edit-cat-name">Cat's Name</label>
+                <input
+                  id="edit-cat-name"
+                  type="text"
+                  value={editCatName}
+                  onChange={(e) => setEditCatName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="edit-cat-start">Treatment Day 1 Date</label>
+                <input
+                  id="edit-cat-start"
+                  type="date"
+                  value={editCatStartDate}
+                  onChange={(e) => setEditCatStartDate(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-primary" disabled={settingsBusy}>
+                {settingsBusy ? 'Saving...' : 'Save Cat Profile'}
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <h2 className="card-title">
+              <RotateCcw size={20} color="#FE7F2D" />
+              Treatment Cycle
+            </h2>
+            <p className="empty-state" style={{ paddingTop: 0, textAlign: 'left' }}>
+              Need to start a new 84-day round? Restarting archives your current logs as read-only and resets Day 1.
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ backgroundColor: '#233D4D', boxShadow: '0 4px 0 #162833' }}
+              onClick={() => {
+                setRestartStartDate(getLocalDateStr());
+                setShowRestartModal(true);
+              }}
+            >
+              <RotateCcw size={16} /> Restart Treatment
+            </button>
+
+            {archives.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchives((prev) => !prev)}
+                style={{
+                  width: '100%',
+                  marginTop: 10,
+                  padding: '11px 16px',
+                  borderRadius: 14,
+                  border: '2px solid #619B8A',
+                  background: '#e3f0ec',
+                  color: '#233D4D',
+                  fontWeight: 800,
+                  fontSize: '0.92rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Archive size={16} />
+                {showArchives
+                  ? 'Hide Archived Data'
+                  : `View Archived Data (${archives.length})`}
+              </button>
+            )}
+
+            {showArchives && archives.length > 0 && (
+              <div
+                style={{
+                  marginTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                {archives.map((arch) => (
+                  <div
+                    key={arch.id}
+                    style={{
+                      border: '2px solid #eadcc0',
+                      borderRadius: 14,
+                      padding: 12,
+                      background: '#fffdf8',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '0.82rem',
+                        fontWeight: 800,
+                        color: '#233D4D',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span>
+                        {arch.startDate} → {arch.endDate}
+                      </span>
+                      <span style={{ color: '#5c707d' }}>
+                        {arch.logCount} {arch.logCount === 1 ? 'log' : 'logs'} (read-only)
+                      </span>
+                    </div>
+                    <div className="log-list">
+                      {(arch.logs || []).map((log, idx) => (
+                        <article
+                          key={log.id || idx}
+                          className="log-item"
+                          style={{ borderLeftColor: '#a0aab2' }}
+                        >
+                          <div className="log-header">
+                            <span>
+                              {new Date(log.date).toLocaleString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: 'numeric',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                            <span>by {log.loggedBy}</span>
+                          </div>
+                          <div className="log-badges">
+                            {toLbs(log) !== null && (
+                              <span className="badge badge-weight">
+                                {toLbs(log)} lbs
+                              </span>
+                            )}
+                            {log.tummy != null && (
+                              <span className="badge badge-tummy">
+                                Tummy: {log.tummy} {log.tummyUnit || 'cm'}
+                              </span>
+                            )}
+                            {log.medGiven && (
+                              <span className="badge badge-med">
+                                Med Given{log.dose ? `: ${log.dose}` : ''}
+                              </span>
+                            )}
+                            {log.temp && (
+                              <span className="badge badge-temp">{log.temp}°F</span>
+                            )}
+                            <span className="badge badge-score">
+                              Appetite: {log.appetite}/5
+                            </span>
+                            <span className="badge badge-score">
+                              Energy: {log.energy}/5
+                            </span>
+                          </div>
+                          {log.notes && <p className="log-notes">{log.notes}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <h2 className="card-title">
+              <Users size={20} color="#619B8A" />
+              Account Settings
+            </h2>
+            <form onSubmit={handleUpdateAccount}>
+              <div className="form-group">
+                <label htmlFor="edit-display-name">Display Name</label>
+                <input
+                  id="edit-display-name"
+                  type="text"
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="edit-email">Email</label>
+                <input
+                  id="edit-email"
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="edit-password">
+                  New Password (leave blank to keep)
+                </label>
+                <input
+                  id="edit-password"
+                  type="password"
+                  placeholder="••••••••"
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn-primary"
+                style={{ backgroundColor: '#619B8A', boxShadow: '0 4px 0 #467366' }}
+                disabled={settingsBusy}
+              >
+                {settingsBusy ? 'Updating...' : 'Update Account'}
+              </button>
+            </form>
+          </section>
+
+          <section className="card" style={{ borderColor: '#f5b4b4' }}>
+            <h2 className="card-title" style={{ color: '#9b2c2c' }}>
+              <Trash2 size={20} color="#9b2c2c" />
+              Danger Zone
+            </h2>
+            <p className="empty-state" style={{ paddingTop: 0, textAlign: 'left' }}>
+              Permanently delete your account and remove you from {activeCat.name}'s profile.
+            </p>
+            <button
+              type="button"
+              onClick={handleDeleteAccount}
+              disabled={settingsBusy}
+              style={{
+                width: '100%',
+                padding: '12px 16px',
+                borderRadius: 14,
+                border: '2px solid #d94e4e',
+                background: '#fde8e8',
+                color: '#9b2c2c',
+                fontWeight: 800,
+                fontSize: '0.95rem',
+                cursor: 'pointer',
+              }}
+            >
+              Delete Account
+            </button>
+          </section>
+        </>
+      ) : isBeforeTreatment ? (
+        /* Pre-Treatment Screen */
         <section className="card" style={{ textAlign: 'center', padding: '40px 24px' }}>
           <Sparkles size={40} color="#FCCA46" style={{ marginBottom: 12 }} />
           <h2 style={{ fontSize: '1.4rem', fontWeight: 800, marginBottom: 8 }}>
@@ -1085,13 +1705,19 @@ const handleEmailAuth = async (e) => {
                     <div className="log-badges">
                       {toLbs(log) !== null && (
                         <span className="badge badge-weight">
-                          <Scale size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                          <Scale
+                            size={12}
+                            style={{ marginRight: 4, verticalAlign: 'middle' }}
+                          />
                           {toLbs(log)} lbs
                         </span>
                       )}
                       {log.tummy != null && (
                         <span className="badge badge-tummy">
-                          <Ruler size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                          <Ruler
+                            size={12}
+                            style={{ marginRight: 4, verticalAlign: 'middle' }}
+                          />
                           Tummy: {log.tummy} {log.tummyUnit || 'cm'}
                         </span>
                       )}
@@ -1102,12 +1728,19 @@ const handleEmailAuth = async (e) => {
                       )}
                       {log.temp && (
                         <span className="badge badge-temp">
-                          <Thermometer size={12} style={{ marginRight: 2, verticalAlign: 'middle' }} />
+                          <Thermometer
+                            size={12}
+                            style={{ marginRight: 2, verticalAlign: 'middle' }}
+                          />
                           {log.temp}°F
                         </span>
                       )}
-                      <span className="badge badge-score">Appetite: {log.appetite}/5</span>
-                      <span className="badge badge-score">Energy: {log.energy}/5</span>
+                      <span className="badge badge-score">
+                        Appetite: {log.appetite}/5
+                      </span>
+                      <span className="badge badge-score">
+                        Energy: {log.energy}/5
+                      </span>
                     </div>
 
                     {log.notes && <p className="log-notes">{log.notes}</p>}
@@ -1117,6 +1750,71 @@ const handleEmailAuth = async (e) => {
             )}
           </section>
         </>
+      )}
+
+      {/* Restart Treatment Confirmation Modal */}
+      {showRestartModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(35, 61, 77, 0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 100,
+          }}
+        >
+          <div className="card" style={{ maxWidth: 400, width: '100%', margin: 0 }}>
+            <h2 className="card-title">
+              <RotateCcw size={20} color="#FE7F2D" />
+              Restart Treatment?
+            </h2>
+            <p style={{ fontSize: '0.92rem', color: '#5c707d', marginBottom: 14 }}>
+              All of {activeCat.name}'s current logs will be <strong>archived</strong> and will{' '}
+              <strong>no longer be able to be edited</strong>. You can still view them anytime from Settings.
+            </p>
+            <div className="form-group">
+              <label htmlFor="restart-date">New Day 1 Start Date</label>
+              <input
+                id="restart-date"
+                type="date"
+                value={restartStartDate}
+                onChange={(e) => setRestartStartDate(e.target.value)}
+                required
+              />
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+              <button
+                type="button"
+                onClick={() => setShowRestartModal(false)}
+                disabled={settingsBusy}
+                style={{
+                  flex: 1,
+                  padding: '11px 14px',
+                  borderRadius: 12,
+                  border: '2px solid #eadcc0',
+                  background: '#fffdf8',
+                  color: '#233D4D',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleRestartTreatment}
+                disabled={settingsBusy}
+                className="btn-primary"
+                style={{ flex: 1, padding: '11px 14px' }}
+              >
+                {settingsBusy ? 'Archiving...' : 'Archive & Restart'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
