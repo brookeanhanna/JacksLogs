@@ -43,7 +43,6 @@ import {
   deleteUser,
   signOut,
 } from 'firebase/auth';
-
 import {
   collection,
   addDoc,
@@ -153,6 +152,7 @@ export default function App() {
   const [medGiven, setMedGiven] = useState(false);
   const [dose, setDose] = useState('');
   const [temp, setTemp] = useState('');
+  const [breathsPerMin, setBreathsPerMin] = useState('');
   const [tummy, setTummy] = useState('');
   const [tummyUnit, setTummyUnit] = useState('cm');
   const [appetite, setAppetite] = useState(4);
@@ -361,28 +361,28 @@ export default function App() {
   };
 
   const handleForgotPassword = async () => {
-  setError('');
-  setResetMsg('');
+    setError('');
+    setResetMsg('');
 
-  if (!email.trim()) {
-    setError('Please enter your email address above first.');
-    return;
-  }
-
-  try {
-    await sendPasswordResetEmail(auth, email.trim());
-    setResetMsg('Password reset email sent! Check your inbox (and spam folder).');
-  } catch (err) {
-    console.error('Reset password error:', err);
-    if (err.code === 'auth/user-not-found') {
-      setError('No account found with that email address.');
-    } else if (err.code === 'auth/invalid-email') {
-      setError('Please enter a valid email address.');
-    } else {
-      setError('Could not send reset email. Please try again.');
+    if (!email.trim()) {
+      setError('Please enter your email address above first.');
+      return;
     }
-  }
-};
+
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setResetMsg('Password reset email sent! Check your inbox (and spam folder).');
+    } catch (err) {
+      console.error('Reset password error:', err);
+      if (err.code === 'auth/user-not-found') {
+        setError('No account found with that email address.');
+      } else if (err.code === 'auth/invalid-email') {
+        setError('Please enter a valid email address.');
+      } else {
+        setError('Could not send reset email. Please try again.');
+      }
+    }
+  };
 
   const handleSignOut = async () => {
     setMenuOpen(false);
@@ -632,7 +632,7 @@ export default function App() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!activeCat?.id) return;
-    if (!weight && !tummy && !medGiven && !notes.trim()) return;
+    if (!weight && !tummy && !breathsPerMin && !medGiven && !notes.trim()) return;
     setError('');
 
     const now = new Date();
@@ -650,6 +650,7 @@ export default function App() {
       medGiven,
       dose: dose.trim(),
       temp: temp.trim(),
+      breathsPerMin: breathsPerMin ? parseInt(breathsPerMin, 10) : null,
       appetite,
       energy,
       notes: notes.trim(),
@@ -667,6 +668,7 @@ export default function App() {
       setMedGiven(false);
       setDose('');
       setTemp('');
+      setBreathsPerMin('');
       setNotes('');
       setTummy('');
     } catch (err) {
@@ -720,6 +722,24 @@ export default function App() {
   const latestTummy = useMemo(() => {
     const found = logs.find((l) => l.tummy != null);
     return found ? `${found.tummy} ${found.tummyUnit || 'cm'}` : '—';
+  }, [logs]);
+
+  const breathsChartData = useMemo(() => {
+    return [...logs]
+      .filter((l) => l.breathsPerMin != null)
+      .sort((a, b) => new Date(a.date) - new Date(b.date))
+      .map((l) => ({
+        date: new Date(l.date).toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+        }),
+        breathsPerMin: l.breathsPerMin,
+      }));
+  }, [logs]);
+
+  const latestBreaths = useMemo(() => {
+    const found = logs.find((l) => l.breathsPerMin != null);
+    return found ? `${found.breathsPerMin} bpm` : '—';
   }, [logs]);
 
   if (authLoading || (user && catsLoading)) {
@@ -1347,6 +1367,11 @@ export default function App() {
                                 Tummy: {log.tummy} {log.tummyUnit || 'cm'}
                               </span>
                             )}
+                            {log.breathsPerMin != null && (
+                              <span className="badge badge-temp">
+                                {log.breathsPerMin} breaths/min
+                              </span>
+                            )}
                             {log.medGiven && (
                               <span className="badge badge-med">
                                 Med Given{log.dose ? `: ${log.dose}` : ''}
@@ -1487,10 +1512,22 @@ export default function App() {
               <div className="stat-value seagrass">{latestTummy}</div>
             </div>
             <div className="stat-card">
+              <div className="stat-label">Latest Breaths</div>
+              <div className="stat-value">{latestBreaths}</div>
+            </div>
+            <div className="stat-card">
               <div className="stat-label">Total Logs</div>
               <div className="stat-value seagrass">{logs.length}</div>
             </div>
-            <div className="stat-card">
+            <div
+              className="stat-card"
+              style={{
+                gridColumn: '1 / -1',
+                width: '100%',
+                maxWidth: 260,
+                margin: '0 auto',
+              }}
+            >
               <div className="stat-label">
                 {selectedDate === todayStr ? "Today's Med" : 'Day Med'}
               </div>
@@ -1536,7 +1573,20 @@ export default function App() {
                   />
                 </div>
 
-                <div className="form-group full">
+                <div className="form-group">
+                  <label htmlFor="breaths">Breaths / Min (optional)</label>
+                  <input
+                    id="breaths"
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="e.g., 24"
+                    value={breathsPerMin}
+                    onChange={(e) => setBreathsPerMin(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
                   <label htmlFor="tummy">Tummy Diameter (optional)</label>
                   <div className="weight-row">
                     <input
@@ -1726,6 +1776,53 @@ export default function App() {
             )}
           </section>
 
+          {/* Sleeping Breaths Trend Chart */}
+          <section className="card">
+            <h2 className="card-title">
+              <TrendingUp size={20} color="#FE7F2D" />
+              Sleeping Breaths Trend (bpm)
+            </h2>
+            {breathsChartData.length === 0 ? (
+              <p className="empty-state">
+                Log a sleeping breath count to see {activeCat.name}'s chart!
+              </p>
+            ) : (
+              <div className="chart-wrapper">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={breathsChartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#eadcc0" />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fill: '#233D4D', fontSize: 12, fontWeight: 700 }}
+                    />
+                    <YAxis
+                      domain={['auto', 'auto']}
+                      tick={{ fill: '#233D4D', fontSize: 12, fontWeight: 700 }}
+                      width={42}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        borderRadius: '12px',
+                        border: '2px solid #233D4D',
+                        backgroundColor: '#fffaf0',
+                        fontWeight: 700,
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="breathsPerMin"
+                      name="Breaths/min"
+                      stroke="#233D4D"
+                      strokeWidth={3}
+                      dot={{ r: 5, fill: '#FCCA46', stroke: '#233D4D', strokeWidth: 2 }}
+                      activeDot={{ r: 7, fill: '#233D4D' }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </section>
+
           {/* History Feed */}
           <section className="card">
             <h2 className="card-title">
@@ -1783,6 +1880,11 @@ export default function App() {
                             style={{ marginRight: 4, verticalAlign: 'middle' }}
                           />
                           Tummy: {log.tummy} {log.tummyUnit || 'cm'}
+                        </span>
+                      )}
+                      {log.breathsPerMin != null && (
+                        <span className="badge badge-temp">
+                          {log.breathsPerMin} breaths/min
                         </span>
                       )}
                       {log.medGiven && (
