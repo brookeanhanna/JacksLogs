@@ -36,12 +36,14 @@ import {
   signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   updateProfile,
   updatePassword,
   verifyBeforeUpdateEmail,
   deleteUser,
   signOut,
 } from 'firebase/auth';
+
 import {
   collection,
   addDoc,
@@ -106,6 +108,7 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState('');
 
   // Multi-cat state
   const [cats, setCats] = useState([]);
@@ -356,6 +359,30 @@ export default function App() {
       setAuthBusy(false);
     }
   };
+
+  const handleForgotPassword = async () => {
+  setError('');
+  setResetMsg('');
+
+  if (!email.trim()) {
+    setError('Please enter your email address above first.');
+    return;
+  }
+
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+    setResetMsg('Password reset email sent! Check your inbox (and spam folder).');
+  } catch (err) {
+    console.error('Reset password error:', err);
+    if (err.code === 'auth/user-not-found') {
+      setError('No account found with that email address.');
+    } else if (err.code === 'auth/invalid-email') {
+      setError('Please enter a valid email address.');
+    } else {
+      setError('Could not send reset email. Please try again.');
+    }
+  }
+};
 
   const handleSignOut = async () => {
     setMenuOpen(false);
@@ -719,6 +746,23 @@ export default function App() {
           </p>
 
           {error && <div className="error-banner">{error}</div>}
+          {resetMsg && (
+            <div
+              style={{
+                background: '#e3f0ec',
+                border: '2px solid #619B8A',
+                color: '#233D4D',
+                padding: '10px 14px',
+                borderRadius: 12,
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                marginBottom: 14,
+                textAlign: 'left',
+              }}
+            >
+              {resetMsg}
+            </div>
+          )}
 
           <form
             onSubmit={handleEmailAuth}
@@ -761,6 +805,25 @@ export default function App() {
                 minLength={6}
                 required
               />
+              {authMode === 'signin' && (
+                <div style={{ textAlign: 'right', marginTop: 6 }}>
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#619B8A',
+                      fontWeight: 700,
+                      fontSize: '0.82rem',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
             </div>
 
             <button type="submit" className="btn-primary" disabled={authBusy}>
@@ -776,6 +839,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setError('');
+              setResetMsg('');
               setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
             }}
             style={{
