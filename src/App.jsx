@@ -1537,7 +1537,7 @@ export default function App() {
                 </div>
 
                 <div className="form-group full">
-                  <label htmlFor="tummy">Tummy Diameter</label>
+                  <label htmlFor="tummy">Tummy Diameter (optional)</label>
                   <div className="weight-row">
                     <input
                       id="tummy"
