@@ -8,6 +8,7 @@ import {
   Thermometer,
   LogOut,
   Trash2,
+  Pencil,
   Ruler,
   ChevronLeft,
   ChevronRight,
@@ -158,6 +159,8 @@ export default function App() {
   const [appetite, setAppetite] = useState(4);
   const [energy, setEnergy] = useState(4);
   const [notes, setNotes] = useState('');
+  const [editingLogId, setEditingLogId] = useState(null);
+  const [editingLogDate, setEditingLogDate] = useState('');
 
   const activeCat = useMemo(() => {
     if (!cats.length) return null;
@@ -629,6 +632,36 @@ export default function App() {
     }
   };
 
+  const handleStartEdit = (log) => {
+    setEditingLogId(log.id);
+    setEditingLogDate(log.date);
+    setWeight(log.weight != null ? String(log.weight) : '');
+    setTemp(log.temp || '');
+    setBreathsPerMin(log.breathsPerMin != null ? String(log.breathsPerMin) : '');
+    setTummy(log.tummy != null ? String(log.tummy) : '');
+    setTummyUnit(log.tummyUnit || 'cm');
+    setMedGiven(Boolean(log.medGiven));
+    setDose(log.dose || '');
+    setAppetite(log.appetite ?? 4);
+    setEnergy(log.energy ?? 4);
+    setNotes(log.notes || '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCancelEdit = () => {
+    setEditingLogId(null);
+    setEditingLogDate('');
+    setWeight('');
+    setMedGiven(false);
+    setDose('');
+    setTemp('');
+    setBreathsPerMin('');
+    setTummy('');
+    setAppetite(4);
+    setEnergy(4);
+    setNotes('');
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!activeCat?.id) return;
@@ -638,7 +671,10 @@ export default function App() {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
-    const entryIso = `${selectedDate}T${hh}:${mm}`;
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    const entryIso = editingLogId
+      ? editingLogDate
+      : `${selectedDate}T${hh}:${mm}:${ss}`;
 
     const parsedWeight = weight ? parseFloat(parseFloat(weight).toFixed(2)) : null;
 
@@ -656,21 +692,24 @@ export default function App() {
       notes: notes.trim(),
       loggedBy: user?.displayName?.split(' ')[0] || user?.email || 'Unknown',
       createdByEmail: user?.email || '',
-      createdAt: serverTimestamp(),
       tummy: tummy ? parseFloat(tummy) : null,
       tummyUnit,
       tummyCm: tummy ? toCm(tummy, tummyUnit) : null,
     };
 
     try {
-      await addDoc(collection(db, 'cats', activeCat.id, 'logs'), newLog);
-      setWeight('');
-      setMedGiven(false);
-      setDose('');
-      setTemp('');
-      setBreathsPerMin('');
-      setNotes('');
-      setTummy('');
+      if (editingLogId) {
+        await updateDoc(doc(db, 'cats', activeCat.id, 'logs', editingLogId), {
+          ...newLog,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await addDoc(collection(db, 'cats', activeCat.id, 'logs'), {
+          ...newLog,
+          createdAt: serverTimestamp(),
+        });
+      }
+      handleCancelEdit();
     } catch (err) {
       console.error('Error saving log:', err);
       setError('Failed to save entry. Check your connection or Firestore rules.');
@@ -1347,12 +1386,20 @@ export default function App() {
                         >
                           <div className="log-header">
                             <span>
-                              {new Date(log.date).toLocaleString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: 'numeric',
-                                minute: '2-digit',
-                              })}
+                              {log.date?.includes('T')
+                                ? new Date(log.date).toLocaleString(undefined, {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    hour: 'numeric',
+                                    minute: '2-digit',
+                                  })
+                                : new Date(`${log.date}T12:00:00`).toLocaleDateString(
+                                    undefined,
+                                    {
+                                      month: 'short',
+                                      day: 'numeric',
+                                    }
+                                  )}
                             </span>
                             <span>by {log.loggedBy}</span>
                           </div>
@@ -1544,8 +1591,17 @@ export default function App() {
           {/* Quick Log Form */}
           <section className="card">
             <h2 className="card-title">
-              <PlusCircle size={20} color="#FE7F2D" />
-              Quick Log
+              {editingLogId ? (
+                <>
+                  <Pencil size={20} color="#FE7F2D" />
+                  Edit Log
+                </>
+              ) : (
+                <>
+                  <PlusCircle size={20} color="#FE7F2D" />
+                  Quick Log
+                </>
+              )}
             </h2>
             <form onSubmit={handleSubmit}>
               <div className="form-grid">
@@ -1675,10 +1731,30 @@ export default function App() {
                 </div>
               </div>
 
-              <button type="submit" className="btn-primary">
-                <PlusCircle size={18} />
-                Save Entry
-              </button>
+              <div style={{ display: 'flex', gap: 10 }}>
+                {editingLogId && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      borderRadius: 14,
+                      border: '2px solid #eadcc0',
+                      background: '#fffdf8',
+                      color: '#233D4D',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button type="submit" className="btn-primary" style={{ flex: 2 }}>
+                  {editingLogId ? <Check size={18} /> : <PlusCircle size={18} />}
+                  {editingLogId ? 'Save Changes' : 'Save Entry'}
+                </button>
+              </div>
             </form>
           </section>
 
@@ -1842,15 +1918,33 @@ export default function App() {
                   <article key={log.id} className="log-item">
                     <div className="log-header">
                       <span>
-                        {new Date(log.date).toLocaleString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
+                        {log.date?.includes('T')
+                          ? new Date(log.date).toLocaleString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })
+                          : new Date(`${log.date}T12:00:00`).toLocaleDateString(
+                              undefined,
+                              {
+                                month: 'short',
+                                day: 'numeric',
+                              }
+                            )}
                       </span>
                       <div className="log-meta-right">
                         <span>by {log.loggedBy}</span>
+                        <button
+                          type="button"
+                          className="delete-btn"
+                          onClick={() => handleStartEdit(log)}
+                          title="Edit entry"
+                          aria-label="Edit entry"
+                          style={{ marginRight: 6 }}
+                        >
+                          <Pencil size={14} />
+                        </button>
                         <button
                           type="button"
                           className="delete-btn"
