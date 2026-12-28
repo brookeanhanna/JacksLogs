@@ -1,0 +1,13 @@
+{
+  "projects": {},
+  "targets": {
+    "jackslogs-8968a": {
+      "hosting": {
+        "main": [
+          "jackslogs.web.app"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}
